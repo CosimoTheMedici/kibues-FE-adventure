@@ -4,6 +4,7 @@
 //   claude.use('user')      -> role flags + id + profiles
 //   claude.use('downloads') -> save({filename, data})
 //   claude.use('assets')    -> upload(file)/delete(id) stored in MySQL
+//   claude.use('member')    -> login({n, h, k, nh, ts}) member sign-in, checked by the server
 // Permissions are enforced by the server (server/src/rules.js), not by this file.
 import { api, ApiError } from './api.js';
 
@@ -91,6 +92,9 @@ export function installRuntime({ app, token, user }) {
       id: () => Promise.resolve(staff ? 's_' + user.id : user.id),
       me: () => Promise.resolve({ id: staff ? 's_' + user.id : user.id, name: user.name || '' }),
       profiles: (ids) => api('/users/profiles', { method: 'POST', body: { ids } }).then((r) => r.profiles, () => ({})),
+    },
+    member: {
+      login: (body) => api('/auth/member-login', { method: 'POST', body: { app, ...body } }),
     },
     downloads: {
       save: ({ filename, data }) => new Promise((resolve, reject) => {

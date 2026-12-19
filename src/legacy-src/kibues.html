@@ -2817,8 +2817,8 @@ document.addEventListener('click',function(e){
     case 'plotpoutdel':{var P4=plotCur();if(P4&&confirmAct('po'+id)){P4.pout=P4.pout.filter(function(x){return x.id!==id});commit('Payout deleted')}else render();break}
     case 'plotsaledel':{var P5=plotCur();if(P5&&confirmAct('psd')){P5.sale=null;commit('Sale cancelled')}else render();break}
     case 'psignout':try{sessionStorage.removeItem('kb-sess')}catch(e){}PT={st:'login',ts:0,n:null,pw:'',snap:null,msg:'',waitAt:0};render();break;
-    case 'pwunlock':{var ac=S.access[id];if(ac){ac.fails=0;commit('Unlocked')}break}
-    case 'pwreset':if(confirmAct('pw'+id)){delete S.creds[id];S.access[id]={fails:0};Object.keys(S.links).forEach(function(u){if(S.links[u]===id){delete S.links[u];delete lastPub[u];if(dbNS)dbNS.doc('portal/'+u).delete().catch(function(){})}});logc('Password reset for '+nm(mem(id)||{name:'a member'}));commit('Password reset. The member must choose a new one')}else render();break;
+    case 'pwunlock':if(dbNS)dbNS.doc('memberauth/'+id).update({fails:0}).then(function(){toast('Unlocked')},function(){toast('Could not unlock. Try again')});break;
+    case 'pwreset':if(confirmAct('pw'+id)){var au=authDocs[id]||{};delete S.creds[id];S.access[id]={fails:0};Object.keys(S.links).forEach(function(u){if(S.links[u]===id){delete S.links[u];delete lastPub[u];if(dbNS)dbNS.doc('portal/'+u).delete().catch(function(){})}});(au.uids||[]).forEach(function(u){delete lastPub['u|'+u];if(dbNS)dbNS.doc('portal/'+u).delete().catch(function(){})});if(dbNS)dbNS.doc('memberauth/'+id).delete().catch(function(){toast('Could not clear the password. Try again')});delete authDocs[id];logc('Password reset for '+nm(mem(id)||{name:'a member'}));commit('Password reset. The member must choose a new one')}else render();break;
     case 'holbalrep':repType='holbal';tab='reports';render();window.scrollTo(0,0);break;
     case 'fwdrep':repType='fwd';tab='reports';render();window.scrollTo(0,0);break;
     case 'holrep':repType='hol';tab='reports';render();window.scrollTo(0,0);break;
@@ -2985,7 +2985,7 @@ document.addEventListener('keydown',function(e){if(e.key==='Escape'&&modal)close
 
 
 /* ---------- member sign-in (number + password) ---------- */
-var portalMode=false,PT={st:'login',ts:0,n:null,pw:'',snap:null,msg:'',waitAt:0},accessDocs={},lastPub={},inflightC={},portalTimer=null;
+var portalMode=false,PT={st:'login',ts:0,n:null,pw:'',snap:null,msg:'',waitAt:0},authDocs={},memberNS=null,lastPub={},portalTimer=null;
 function parseNo(x){var d=String(x||'').replace(/\D/g,'');return d?parseInt(d,10):0}
 function hashPw(n,pw){
   var enc=new TextEncoder();
@@ -3000,54 +3000,52 @@ function buildSnapFrom(c,r){
     sp:r.sp,hol:holSum(r.m.id),F:fundNames(),meet:nextMeeting(),sections:JSON.parse(JSON.stringify(stmtSections(r,c,'')))};
 }
 function schedulePortal(){if(!isAdmin||!dbNS)return;clearTimeout(portalTimer);portalTimer=setTimeout(publishPortal,2500)}
+/* Publishes every active member's statement to portalm/<memberId>. The server hands that snapshot to the member at
+   sign-in, so members can sign in without this dashboard being open. Browsers that are already signed in
+   (memberauth/<id>.uids) are also kept up to date, in portal/<uid>. */
 function publishPortal(){
   if(!S||!dbNS||!isAdmin)return;
   var c=calc(ASAT);
-  Object.keys(S.links||{}).forEach(function(uid){
-    var r=mrow(c,S.links[uid]);if(!r||r.m.exitDate)return;
-    var snap=buildSnapFrom(c,r),js=JSON.stringify(snap);if(lastPub[uid]===js)return;lastPub[uid]=js;
-    dbNS.doc('portal/'+uid).update({snap:snap,at:Date.now()}).catch(function(){lastPub[uid]=''});
+  S.members.forEach(function(m){
+    if(m.exitDate)return;
+    var r=mrow(c,m.id);if(!r)return;
+    var snap=buildSnapFrom(c,r),js=JSON.stringify(snap),key='m|'+m.id,prev=lastPub[key];
+    if(prev!==js){
+      lastPub[key]=js;
+      dbNS.doc('portalm/'+m.id).set({snap:snap,at:Date.now()}).catch(function(){lastPub[key]=''});
+    }
+    var au=authDocs[m.id];
+    ((au&&au.uids)||[]).forEach(function(u){
+      var k2='u|'+u;
+      if(lastPub[k2]===undefined)lastPub[k2]=prev; /* a browser we have not seen got the last published snapshot when it signed in */
+      if(lastPub[k2]===js)return;
+      lastPub[k2]=js;
+      dbNS.doc('portal/'+u).update({snap:snap,at:Date.now()}).catch(function(){lastPub[k2]=''});
+    });
   });
 }
+/* Member sign-in itself is checked by the server (server/src/member-auth.js). Here we only watch the passwords and
+   attempt counts it keeps in memberauth/<memberId>, to show them in the Sign-in table below. */
 function startAccess(){
   if(!dbNS)return;
-  dbNS.collection('access').onSnapshot(function(snap){snap.docs.forEach(function(d){accessDocs[d.id]=d.data()});drainAccess()},function(){});
+  dbNS.collection('memberauth').onSnapshot(function(snap){
+    var next={};snap.docs.forEach(function(d){next[d.id]=d.data()});authDocs=next;authChanged();
+  },function(){});
 }
-function drainAccess(){if(!S||!isAdmin||!dbNS)return;Object.keys(accessDocs).forEach(function(uid){processClaim(uid,accessDocs[uid])})}
-function processClaim(uid,d){
-  if(!S||!d||!d.ts||!d.h)return;
-  var key=uid+'|'+d.ts;if(inflightC[key])return;inflightC[key]=1;
-  var pdoc=dbNS.doc('portal/'+uid);
-  pdoc.get().then(function(p){
-    if(p.exists&&((p.data()||{}).ack||0)>=d.ts)return;
-    var n=parseNo(d.n),m=S.members.filter(function(x){return parseNo(x.no)===n&&!x.exitDate})[0];
-    var out=function(o){o.ack=d.ts;o.at=Date.now();return pdoc.set(o)};
-    if(!m)return out({st:'denied',msg:'That member number or password is not right.'});
-    var acc=S.access[m.id]=S.access[m.id]||{fails:0};
-    if(acc.fails>=5)return out({st:'locked',msg:'Too many wrong attempts. Ask the treasurer to unlock your account.'});
-    return hashPw(n,S.settings.defaultPw||'1234*').then(function(dh){
-      var cur=S.creds[m.id],expect=cur?cur.h:dh;
-      if(d.h!==expect){acc.fails=(acc.fails||0)+1;persist();return out({st:'denied',msg:'That member number or password is not right.'+(acc.fails>=3?' '+Math.max(0,5-acc.fails)+' attempt'+(5-acc.fails===1?'':'s')+' left.':'')})}
-      acc.fails=0;
-      if(d.k==='change'&&d.nh){
-        if(d.nh===dh)return out({st:'mustchange',n:n,msg:'Choose a password different from the starting one.'});
-        S.creds[m.id]={h:d.nh,at:Date.now()};logc(m.name+' set a new password');
-      }
-      if(!S.creds[m.id]){persist();return out({st:'mustchange',n:n,msg:''})}
-      S.links[uid]=m.id;persist();
-      var c=calc(ASAT),r=mrow(c,m.id);
-      return out({st:'ok',n:n,snap:buildSnapFrom(c,r)});
-    });
-  }).catch(function(){}).then(function(){delete inflightC[key]});
+function authChanged(){
+  schedulePortal();
+  if(tab!=='members'||modal)return;
+  var ae=document.activeElement;if(ae&&/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName))return; /* never wipe a form being typed in */
+  render();
 }
 function vAccess(c){
   var st=S.settings;
   var linked={};Object.keys(S.links||{}).forEach(function(u){linked[S.links[u]]=(linked[S.links[u]]||0)+1});
   var rows=S.members.filter(function(m){return !m.exitDate});
-  return '<section class="blk adm"><h2>Member sign-in</h2><div class="card"><p class="muted small" style="margin:0 0 8px">Members sign in with their member number (for example MN001) and a password. Everyone starts with the starting password below and must choose their own on first sign-in. Members only see their own ledger and statements and cannot change anything. Their sign-ins are confirmed by this dashboard, so it must be open for a new sign-in to go through.</p>'+
+  return '<section class="blk adm"><h2>Member sign-in</h2><div class="card"><p class="muted small" style="margin:0 0 8px">Members sign in with their member number (for example MN001) and a password. Everyone starts with the starting password below and must choose their own on first sign-in. Members only see their own ledger and statements and cannot change anything. Sign-ins are checked by the server, so members can sign in at any time. Their statements update a few seconds after you save changes here.</p>'+
     '<form class="f" data-form="defaultpw"><label>Starting password for everyone<input id="dp-pw" name="pw" type="text" value="'+esc(st.defaultPw||'1234*')+'" required></label><div class="wide"><button class="btn" type="submit">Save starting password</button></div></form>'+
     '<div class="scroll" style="margin-top:10px"><table class="tbl"><thead><tr><th>No.</th><th>Member</th><th>Sign-in</th><th></th></tr></thead><tbody>'+rows.map(function(m){
-      var a=S.access[m.id]||{},cr=S.creds[m.id],lk=linked[m.id]||0;
+      var a=authDocs[m.id]||{},cr=a.h||S.creds[m.id],lk=a.last||linked[m.id]||0;
       var chip=a.fails>=5?'<span class="chip bad">Locked</span>':lk?'<span class="chip good">Signed in</span>':cr?'<span class="chip info">Own password set</span>':'<span class="chip">Starting password</span>';
       return '<tr><td><b>'+esc(fmtNo(m.no))+'</b></td><td>'+esc(m.name)+'</td><td>'+chip+(a.fails&&a.fails<5?'<br><span class="muted small">'+a.fails+' wrong attempt'+(a.fails>1?'s':'')+'</span>':'')+'</td><td><div class="row">'+(a.fails>=5?'<button type="button" class="btn ghost sm" data-act="pwunlock" data-id="'+m.id+'">Unlock</button>':'')+'<button type="button" class="btn ghost sm" data-act="pwreset" data-id="'+m.id+'">'+(confirmKey==='pw'+m.id?'Press again':'Reset password')+'</button></div></td></tr>'}).join('')+'</tbody></table></div><p class="muted small" style="margin-top:6px">Reset password puts the member back on the starting password and signs them out. They then choose a new one.</p></div></section>';
 }
@@ -3055,7 +3053,7 @@ function vAccess(c){
 var WAITMSG='We could not confirm your sign-in yet. The treasurer\'s dashboard must be open to approve sign-ins. Please try again in a minute.';
 function armWait(ts){setTimeout(function(){if(PT.st==='wait'&&PT.ts===ts){PT.st='login';PT.msg=WAITMSG;try{sessionStorage.removeItem('kb-sess')}catch(e){}render()}},25000)}
 function startPortal(){
-  try{var sv=JSON.parse(sessionStorage.getItem('kb-sess')||'null');if(sv&&sv.ts){PT.ts=sv.ts;PT.n=sv.n;PT.st='wait';PT.waitAt=Date.now();setTimeout(function(){if(PT.st==='wait'&&Date.now()-PT.waitAt>=15000){PT.st='login';PT.msg=WAITMSG;try{sessionStorage.removeItem('kb-sess')}catch(e){}render()}},15500)}}catch(e){}
+  try{var sv=JSON.parse(sessionStorage.getItem('kb-sess')||'null');if(sv&&sv.ts){PT.ts=sv.ts;PT.n=sv.n;PT.st='wait';PT.waitAt=Date.now();setTimeout(function(){if(PT.st==='wait'&&Date.now()-PT.waitAt>=7000){PT.st='login';render()}},7500)}}catch(e){}
   getMyId().then(function(id){
     if(!id){PT.msg='Your sign-in could not be read. Reload the page.';PT.st='login';render();return}
     dbNS.doc('portal/'+id).onSnapshot(function(sn){
@@ -3066,12 +3064,13 @@ function startPortal(){
     },function(){PT.msg='Your statement could not be loaded. Ask the treasurer to check your access.';PT.st='login';render()});
   });
 }
+/* The server checks the member number and password and answers straight away (no treasurer needed). */
 function doClaim(n,pw,npw){
   return getMyId().then(function(id){
     if(!id){PT.msg='Your sign-in could not be read. Reload the page and try again.';render();return}
     return Promise.all([hashPw(n,pw),npw?hashPw(n,npw):Promise.resolve(null)]).then(function(h){
       var ts=Date.now(),doc={n:n,h:h[0],ts:ts,k:npw?'change':'login'};if(h[1])doc.nh=h[1];
-      return dbNS.doc('access/'+id).set(doc).then(function(){PT.ts=ts;PT.n=n;PT.pw=npw||pw;PT.st='wait';PT.msg='';PT.waitAt=Date.now();try{sessionStorage.setItem('kb-sess',JSON.stringify({ts:ts,n:n}))}catch(e){}armWait(ts);render()},function(){PT.msg='Could not send your sign-in. Check your connection and that you have been given access to this page.';PT.st='login';render()});
+      return dbNS.doc('access/'+id).set(doc).then(function(){PT.ts=ts;PT.n=n;PT.pw=npw||pw;PT.st='wait';PT.msg='';PT.waitAt=Date.now();try{sessionStorage.setItem('kb-sess',JSON.stringify({ts:ts,n:n}))}catch(e){}render()},function(){PT.msg='Could not send your sign-in. Check your connection and that you have been given access to this page.';PT.st='login';render()});
     });
   });
 }
@@ -3084,7 +3083,7 @@ function pwOk(np,np2,old){
 function portalHtml(){
   var P=PT,h='';
   if(P.st==='wait'){
-    return '<section class="blk"><div class="card" style="text-align:center;padding:26px 14px"><h2 style="margin-top:0">Checking your sign-in…</h2><p class="muted">This is confirmed by the treasurer\'s dashboard, so it can take a moment, and it needs that dashboard to be open.</p><button type="button" class="btn ghost" data-act="psignout">Cancel</button></div></section>';
+    return '<section class="blk"><div class="card" style="text-align:center;padding:26px 14px"><h2 style="margin-top:0">Checking your sign-in…</h2><p class="muted">Please wait a moment.</p><button type="button" class="btn ghost" data-act="psignout">Cancel</button></div></section>';
   }
   if(P.st==='mustchange'){
     return '<section class="blk"><h2>Choose your own password</h2><div class="card"><p class="muted small" style="margin-top:0">You signed in with the starting password. Choose a password only you know. You can use letters, numbers and symbols (at least 6 characters).</p>'+(P.msg?'<div class="alert warn" style="margin-bottom:10px">'+esc(P.msg)+'</div>':'')+
@@ -3129,7 +3128,7 @@ function startData(){
       if(snap.metadata&&snap.metadata.fromCache)return;
       if(!S||locked){if(isAdmin){S=localLoad()||sample();locked=null}else locked='empty'}
     }
-    first=false;render();if(modal)renderModal();drainAccess();schedulePortal();
+    first=false;render();if(modal)renderModal();schedulePortal();
   },function(){dbDoc=null;if(isAdmin)offline();else{locked='error';render()}});
   setInterval(function(){
     if(!dbDoc||dirty||writing||document.hidden||modal)return;
@@ -3149,8 +3148,8 @@ function boot(){
 function offline(){S=localLoad()||sample();locked=null;render()}
 function go(cl){
   var safe=function(p){return p.then(function(x){return x},function(){return null})};
-  Promise.all([safe(cl.use('db')),safe(cl.use('downloads')),safe(cl.use('user')),safe(cl.use('assets'))]).then(function(r){
-    dbNS=r[0];downloads=r[1];userNS=r[2];assetsNS=r[3];if(tab==='documents')render();
+  Promise.all([safe(cl.use('db')),safe(cl.use('downloads')),safe(cl.use('user')),safe(cl.use('assets')),safe(cl.use('member'))]).then(function(r){
+    dbNS=r[0];downloads=r[1];userNS=r[2];assetsNS=r[3];memberNS=r[4];if(tab==='documents')render();
     if(!dbNS){isAdmin=true;offline();return}
     var started=false,begin=function(v){
       if(started)return;started=true;
