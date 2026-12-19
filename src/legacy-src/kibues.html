@@ -3052,8 +3052,10 @@ function vAccess(c){
       return '<tr><td><b>'+esc(fmtNo(m.no))+'</b></td><td>'+esc(m.name)+'</td><td>'+chip+(a.fails&&a.fails<5?'<br><span class="muted small">'+a.fails+' wrong attempt'+(a.fails>1?'s':'')+'</span>':'')+'</td><td><div class="row">'+(a.fails>=5?'<button type="button" class="btn ghost sm" data-act="pwunlock" data-id="'+m.id+'">Unlock</button>':'')+'<button type="button" class="btn ghost sm" data-act="pwreset" data-id="'+m.id+'">'+(confirmKey==='pw'+m.id?'Press again':'Reset password')+'</button></div></td></tr>'}).join('')+'</tbody></table></div><p class="muted small" style="margin-top:6px">Reset password puts the member back on the starting password and signs them out. They then choose a new one.</p></div></section>';
 }
 /* member side */
+var WAITMSG='We could not confirm your sign-in yet. The treasurer\'s dashboard must be open to approve sign-ins. Please try again in a minute.';
+function armWait(ts){setTimeout(function(){if(PT.st==='wait'&&PT.ts===ts){PT.st='login';PT.msg=WAITMSG;try{sessionStorage.removeItem('kb-sess')}catch(e){}render()}},25000)}
 function startPortal(){
-  try{var sv=JSON.parse(sessionStorage.getItem('kb-sess')||'null');if(sv&&sv.ts){PT.ts=sv.ts;PT.n=sv.n;PT.st='wait';PT.waitAt=Date.now();setTimeout(function(){if(PT.st==='wait'&&Date.now()-PT.waitAt>=7000){PT.st='login';render()}},7500)}}catch(e){}
+  try{var sv=JSON.parse(sessionStorage.getItem('kb-sess')||'null');if(sv&&sv.ts){PT.ts=sv.ts;PT.n=sv.n;PT.st='wait';PT.waitAt=Date.now();setTimeout(function(){if(PT.st==='wait'&&Date.now()-PT.waitAt>=15000){PT.st='login';PT.msg=WAITMSG;try{sessionStorage.removeItem('kb-sess')}catch(e){}render()}},15500)}}catch(e){}
   getMyId().then(function(id){
     if(!id){PT.msg='Your sign-in could not be read. Reload the page.';PT.st='login';render();return}
     dbNS.doc('portal/'+id).onSnapshot(function(sn){
@@ -3069,7 +3071,7 @@ function doClaim(n,pw,npw){
     if(!id){PT.msg='Your sign-in could not be read. Reload the page and try again.';render();return}
     return Promise.all([hashPw(n,pw),npw?hashPw(n,npw):Promise.resolve(null)]).then(function(h){
       var ts=Date.now(),doc={n:n,h:h[0],ts:ts,k:npw?'change':'login'};if(h[1])doc.nh=h[1];
-      return dbNS.doc('access/'+id).set(doc).then(function(){PT.ts=ts;PT.n=n;PT.pw=npw||pw;PT.st='wait';PT.msg='';PT.waitAt=Date.now();try{sessionStorage.setItem('kb-sess',JSON.stringify({ts:ts,n:n}))}catch(e){}render()},function(){PT.msg='Could not send your sign-in. Check your connection and that you have been given access to this page.';PT.st='login';render()});
+      return dbNS.doc('access/'+id).set(doc).then(function(){PT.ts=ts;PT.n=n;PT.pw=npw||pw;PT.st='wait';PT.msg='';PT.waitAt=Date.now();try{sessionStorage.setItem('kb-sess',JSON.stringify({ts:ts,n:n}))}catch(e){}armWait(ts);render()},function(){PT.msg='Could not send your sign-in. Check your connection and that you have been given access to this page.';PT.st='login';render()});
     });
   });
 }

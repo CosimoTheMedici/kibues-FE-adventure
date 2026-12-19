@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { api, logout, staffSession, memberSession, setMemberSession, startMemberSession } from '../api.js';
+import { api, ApiError, logout, staffSession, setStaffSession, memberSession, setMemberSession, startMemberSession } from '../api.js';
 import { installRuntime } from '../runtime.js';
 import { installRedesign } from '../redesign.js';
 import redesignCss from '../redesign.css?raw';
@@ -18,6 +18,22 @@ export default function LedgerHost() {
   const [role, setRole] = useState('');
   const mount = useRef(null);
 
+  // A token that stops working while the dashboard is open: staff go back to sign-in, members get a fresh
+  // session (one automatic reload, guarded so it can never loop).
+  useEffect(() => {
+    const onLost = (ev) => {
+      if (ev.detail && ev.detail.kind === 'staff') { window.location.href = '/login'; return; }
+      try {
+        const last = +sessionStorage.getItem('ledger.reloaded') || 0;
+        if (Date.now() - last < 20000) return;
+        sessionStorage.setItem('ledger.reloaded', String(Date.now()));
+      } catch { /* storage blocked */ }
+      window.location.reload();
+    };
+    window.addEventListener('ledger:session-lost', onLost);
+    return () => window.removeEventListener('ledger:session-lost', onLost);
+  }, []);
+
   useEffect(() => {
     if (!LOADERS[app]) { setState('missing'); return undefined; }
     if (window.__ledgerMounted) { window.location.reload(); return undefined; }
@@ -25,7 +41,12 @@ export default function LedgerHost() {
     (async () => {
       let session = staffSession();
       if (session) {
-        try { await api('/auth/me'); } catch { session = null; }
+        try { await api('/auth/me', { probe: true }); }
+        catch (e) {
+          // Rejected token: forget it, otherwise api() keeps sending the dead staff token for every
+          // member request and the page goes silent. A plain network error keeps the session.
+          if (e instanceof ApiError) { setStaffSession(null); session = null; }
+        }
       }
       if (!session) {
         try { const m = memberSession() && memberSession().token ? memberSession() : await startMemberSession(); session = m; }
@@ -57,7 +78,7 @@ export default function LedgerHost() {
       {state === 'ready' && <div className="sb-brand"><i>K</i><div><b>Kibues Ledger</b><small>MEMBER FINANCE</small></div></div>}
       <div ref={mount} className="rd-content" />
       {state === 'missing' && <div className="shell"><div className="wrap"><p>Unknown dashboard.</p></div></div>}
-      {state === 'error' && <div className="shell"><div className="wrap"><div className="alert">Could not open the dashboard. <a href="/login">Back to sign-in</a></div></div></div>}
+      {state === 'error' && <div className="shell"><div className="wrap"><div className="alert">Could not open the dashboard. <a href={'/app/' + app}>Try again</a> · <a href="/login">Back to sign-in</a></div></div></div>}
       {state === 'loading' && <div className="shell"><div className="wrap"><p className="muted">Opening…</p></div></div>}
       {state === 'ready' && (
         <div className="host-bar">

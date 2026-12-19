@@ -205,3 +205,10 @@ body.rd::before{display:none}
 .rd-burger svg{width:20px;height:20px}
 .rd .card>.scroll:first-child{margin-top:-20px;border-top:0;border-radius:var(--r) var(--r) 0 0}
 @media (max-width:900px){.rd .card>.scroll:first-child{margin-top:-16px}}
+
+/* member sign-in -> owner/admin sign-in switch */
+.rd-staffsw{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid var(--line);font:500 13px var(--f-body);color:var(--muted)}
+.rd-staffbtn{display:inline-flex;align-items:center;gap:8px;height:38px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font:600 13px var(--f-body);text-decoration:none;cursor:pointer}
+.rd-staffbtn:hover{background:var(--surface2)}
+.rd-staffbtn svg{width:15px;height:15px}
+@media(max-width:600px){.rd-staffbtn{width:100%;justify-content:center}}

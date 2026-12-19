@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api, staffLogin, startMemberSession, staffSession } from '../api.js';
+import { api, ApiError, staffLogin, startMemberSession, staffSession, setStaffSession } from '../api.js';
 
 export default function Login() {
   const nav = useNavigate();
@@ -11,13 +11,21 @@ export default function Login() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (staffSession()) nav('/', { replace: true });
-    api('/apps/public', { token: 'none' }).then((r) => setApps(r.apps)).catch(() => {});
+    let off = false;
+    // Only skip the form when the saved staff session is still valid. A stale token used to bounce the
+    // user straight back out of /login, so the owner/admin form could never be reached.
+    if (staffSession()) {
+      api('/auth/me', { probe: true })
+        .then(() => { if (!off) nav('/', { replace: true }); })
+        .catch((e) => { if (e instanceof ApiError) setStaffSession(null); });
+    }
+    api('/apps/public', { token: 'none' }).then((r) => { if (!off) setApps(r.apps); }).catch(() => {});
+    return () => { off = true; };
   }, [nav]);
 
   async function submit(e) {
     e.preventDefault();
-    setBusy(true); setMsg('kkknknknnkkn');
+    setBusy(true); setMsg('');
     try {
       const u = await staffLogin(username.trim(), password);
       nav(u.mustChange ? '/account?first=1' : '/', { replace: true });
@@ -29,7 +37,7 @@ export default function Login() {
   }
 
   async function memberEnter(app) {
-    setBusy(true); setMsg('knknknknknkn');
+    setBusy(true); setMsg('');
     try { await startMemberSession(); window.location.href = '/app/' + app; }
     catch { setMsg('Could not start. Check your connection and try again.'); setBusy(false); }
   }

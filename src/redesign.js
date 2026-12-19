@@ -238,10 +238,19 @@ function foot() {
   f.appendChild(l); f.appendChild(r);
 }
 
+// Member sign-in page: a way across to the owner / admin sign-in. It is a normal link (full page load)
+// so the dashboard's injected styles and scripts are discarded cleanly.
+function staffSwitch() {
+  const form = $('form[data-form="plogin"]');
+  const card = form && form.closest('.card');
+  if (!card || $('.rd-staffsw', card)) return;
+  card.appendChild(el('div', 'rd-staffsw', '<span>Owner, admin or treasurer?</span><a class="rd-staffbtn" href="/login">Owner / admin sign-in ' + I('<path d="M5 12h14M13 6l6 6-6 6"/>') + '</a>'));
+}
+
 function run() {
   raf = 0;
   if (!$('#head') || !$('#main')) return;
-  quiet(() => { nav(); header(); tiles(); note(); foot(); });
+  quiet(() => { nav(); header(); tiles(); note(); foot(); staffSwitch(); });
   paginate();
 }
 

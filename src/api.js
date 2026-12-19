@@ -14,8 +14,17 @@ export class ApiError extends Error {
   constructor(status, body) { super((body && (body.message || body.error)) || 'error ' + status); this.status = status; this.code = body && body.error; }
 }
 
-export async function api(path, { method = 'GET', body, token, raw } = {}) {
-  const t = token || (staffSession() && staffSession().token) || (memberSession() && memberSession().token);
+// When the server rejects a stored token (expired / server restarted) we drop that session and tell the
+// page, so it can send the user to the right sign-in instead of silently polling with a dead token.
+function sessionLost(kind) {
+  if (kind === 'staff') setStaffSession(null); else setMemberSession(null);
+  try { window.dispatchEvent(new CustomEvent('ledger:session-lost', { detail: { kind } })); } catch { /* ignore */ }
+}
+
+export async function api(path, { method = 'GET', body, token, raw, probe } = {}) {
+  const staff = staffSession();
+  const member = memberSession();
+  const t = token || (staff && staff.token) || (member && member.token);
   const res = await fetch('/api' + path, {
     method,
     credentials: 'same-origin',
@@ -24,7 +33,13 @@ export async function api(path, { method = 'GET', body, token, raw } = {}) {
   });
   let json = null;
   try { json = await res.json(); } catch { /* empty */ }
-  if (!res.ok) throw new ApiError(res.status, json);
+  if (!res.ok) {
+    if (res.status === 401 && !token && !probe && t) {
+      if (staff && t === staff.token) sessionLost('staff');
+      else if (member && t === member.token) sessionLost('member');
+    }
+    throw new ApiError(res.status, json);
+  }
   return json;
 }
 
